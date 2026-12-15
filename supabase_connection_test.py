@@ -9,6 +9,7 @@ st.caption("읽기 전용 테스트입니다. 기존 SQLite 데이터나 Supabas
 if st.button("Supabase 연결 확인", type="primary"):
     try:
         config = st.secrets["connections"]["supabase"]
+                 st.write("연결 사용자:", config["user"])
         with psycopg.connect(
             host=config["host"],
             port=int(config["port"]),
