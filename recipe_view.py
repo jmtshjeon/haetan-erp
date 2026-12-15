@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from html import escape
 from pathlib import Path
+import re
 from tempfile import NamedTemporaryFile
 
 
@@ -142,20 +143,28 @@ def edit_recipe(st, path, recipe, rows, original):
 
 
 def show_recipes(st, get_connection, is_admin=False):
-    st.markdown(
-        "<style>.st-key-recipe-page{max-width:980px;margin-inline:auto}"
-        ".st-key-recipe-page .recipe-table{width:100%;max-width:520px;table-layout:fixed;border-collapse:collapse;font-size:.9rem}"
-        ".st-key-recipe-page .recipe-table td{padding:5px 8px;border-bottom:1px solid rgba(128,128,128,.23);overflow-wrap:anywhere}"
-        ".st-key-recipe-page .recipe-table thead th{padding:6px 8px;background:rgba(128,128,128,.14);text-align:left;font-weight:700}"
-        ".st-key-recipe-page .recipe-table thead th:last-child,.st-key-recipe-page .recipe-table td:last-child"
-        "{width:6rem;text-align:right;white-space:nowrap;border-left:1px solid rgba(128,128,128,.23)}"
-        ".st-key-recipe-page .recipe-table caption{caption-side:top;text-align:left;height:32px;font-weight:700}"
-        ".st-key-recipe-page .recipe-table thead tr{height:34px}"
-        "@media(min-width:641px){.st-key-recipe-page [class*='st-key-recipe-cover-']{padding-top:66px}}"
-        ".st-key-recipe-page .recipe-photo-slot{min-height:76px;display:grid;place-items:center;"
-        "border:1px dashed rgba(128,128,128,.55);border-radius:6px;font-size:.85rem}</style>",
-        unsafe_allow_html=True,
-    )
+    st.markdown("""
+    <style>
+    .recipe-table{width:100%;table-layout:fixed;border-collapse:collapse;color:#232832;font-size:.94rem}
+    .recipe-table caption{caption-side:top;text-align:left;font-weight:700;padding:6px 0 10px}
+    .recipe-table th,.recipe-table td{padding:9px 12px!important;border:none!important;border-bottom:1px solid #e9edf3!important;overflow-wrap:anywhere}
+    .recipe-table th{background:#f5f6f8;text-align:left;color:#58647d}
+    .recipe-table :is(td,th):last-child{text-align:right;width:35%;font-weight:700;color:#293680}
+    .st-key-recipe-cover{background:#f5f6f8;padding:14px;border-radius:16px}
+    .st-key-recipe-cover [data-testid="stElementContainer"],.st-key-recipe-cover [data-testid="stImage"]{margin:auto;max-width:250px}
+    .st-key-recipe-heading [data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;align-items:center}
+    .st-key-recipe-heading [data-testid="stColumn"]{min-width:0!important}
+    .st-key-recipe-heading [data-testid="stColumn"]:last-child{flex:0 0 auto!important;width:auto!important}
+    .st-key-recipe-heading button p{white-space:nowrap;font-size:.88rem}
+    .ht-number{background:#eef0fa;color:#293680;border-radius:9px;display:inline-block;padding:5px 11px;font-weight:750;margin-right:10px}
+    .ht-note{border-top:1px solid #edf0f5;padding-top:16px;color:#202535;font-weight:700}
+    @media(max-width:767px){
+    .st-key-recipe-layout [data-testid="stHorizontalBlock"]{flex-direction:column-reverse!important;flex-wrap:nowrap!important}
+    .st-key-recipe-layout [data-testid="stColumn"]{width:100%!important;flex:auto!important;min-width:0!important}
+    .st-key-recipe-heading button{padding:.4rem!important}
+    .st-key-recipe-heading button p{font-size:.77rem}
+    }
+    </style>""", unsafe_allow_html=True)
     with st.container(key="recipe-page"):
         render_recipe_page(st, get_connection, is_admin)
 
@@ -179,17 +188,29 @@ def render_recipe_page(st, get_connection, is_admin):
     groups = {recipe_display_category(file) for file in files}
     ordered = [group for group in MENU_BOARD_ORDER if group in groups]
     ordered.extend(sorted(groups.difference(MENU_BOARD_ORDER)))
-    for group, tab in zip(ordered, st.tabs(ordered)):
-        with tab:
-            group_files = [file for file in files if recipe_display_category(file) == group]
-            selected = st.radio(
-                f"**[{group}]** 레시피를 선택해 주세요:",
-                group_files, horizontal=True,
-                format_func=lambda file: file.parent.name.replace("／", "/"),
-                key=f"recipe_menu:{group}",
-            )
-            st.markdown("---")
-            render_selected_recipe(st, get_connection, is_admin, selected)
+    requested = st.session_state.pop("home_selection", None)
+    if requested:
+        st.session_state.pop("recipe-search", None)
+        st.session_state.pop("recipe-category", None)
+        st.session_state.pop("recipe-selected", None)
+    with st.container(key="panel-recipe-filter"):
+        term = st.text_input("메뉴명 검색", placeholder="메뉴명 검색", key="recipe-search",
+                             label_visibility="collapsed").strip().casefold()
+        category = st.pills("메뉴 분류", ["전체", *ordered], default="전체", key="recipe-category",
+                            label_visibility="collapsed") or "전체"
+        matches = [file for file in files if (category == "전체" or recipe_display_category(file) == category)
+                   and term in file.parent.name.replace("／", "/").casefold()]
+        if not matches:
+            st.info("검색 결과가 없습니다. 검색어나 분류를 변경하세요.")
+            return
+        default = next((i for i, file in enumerate(matches) if str(file) == requested), None)
+        if default is None:
+            default = next((i for i, file in enumerate(matches) if file.parent.name == "돌판오징어2인"), 0)
+        selected = st.selectbox("메뉴 선택", matches, index=default,
+                                format_func=lambda file: file.parent.name.replace("／", "/"),
+                                key="recipe-selected")
+    with st.container(key="panel-recipe"):
+        render_selected_recipe(st, get_connection, is_admin, selected)
 
 
 def render_selected_recipe(st, get_connection, is_admin, selected):
@@ -228,11 +249,6 @@ def render_selected_recipe(st, get_connection, is_admin, selected):
     if is_admin:
         recipe, photos = edit_recipe(st, recipe_file, recipe, rows, original)
     basis = prep_yield_text(prep_yield) if category == "프랩" else recipe["servings"]
-    st.markdown(
-        f'<h3 style="margin:0;padding:0">{escape(menu)}</h3>'
-        f'<p style="margin:2px 0 8px">{escape(basis)}</p>',
-        unsafe_allow_html=True,
-    )
     cover = find_menu_photo(menu)
     groups = recipe_ingredient_groups(recipe, rows, category)
     sections = [("meta", basis)]
@@ -246,17 +262,21 @@ def render_selected_recipe(st, get_connection, is_admin, selected):
                          ("text", " · ".join(prep_batches)),
                          ("text", "제조량과 제조법은 앱의 ‘필요한 프랩’에서 별도 PDF로 확인하세요.")))
     document_name = "프랩 제조 매뉴얼" if category == "프랩" else "조리 매뉴얼"
-    recipe_pdf_download(st, menu, sections, document_name, f"{category}/{menu}", cover)
-
-    cover_column, ingredients = st.columns([2, 3])
-    with cover_column:
-        if cover:
-            cover_key = sha256(f"{category}/{menu}".encode("utf-8")).hexdigest()
-            with st.container(key=f"recipe-cover-{cover_key}"):
-                st.image(str(cover), width=380)
-        else:
-            st.info("자료 사진 없음")
+    with st.container(key="recipe-heading"):
+        title, action = st.columns([3, 1], vertical_alignment="center")
+        title.markdown(f'<h3 style="margin:0;padding:0">{escape(menu)}</h3>'
+                       f'<span class="ht-muted">{escape(basis)}</span>', unsafe_allow_html=True)
+        with action:
+            recipe_pdf_download(st, menu, sections, document_name, f"{category}/{menu}", cover)
+    with st.container(key="recipe-layout"):
+        ingredients, cover_column = st.columns([3, 2], gap="medium") if cover else (st.container(), None)
+    if cover:
+        with cover_column:
+            st.markdown('<div class="ht-title">완성 사진</div>', unsafe_allow_html=True)
+            with st.container(key="recipe-cover"):
+                st.image(str(cover), width=250)
     with ingredients:
+        st.markdown('<div class="ht-title">식재료 및 투입량</div>', unsafe_allow_html=True)
         if rows:
             for heading, group in groups:
                 table_rows = [f"<tr><td>{escape(label)}</td><td>{escape(amount)}</td></tr>"
@@ -301,7 +321,7 @@ def recipe_pdf_download(st, name, sections, document_name, key, cover=None):
         return
     safe_name = name.translate(str.maketrans('/\\:*?"<>|', '／＼：＊？＂＜＞｜'))
     st.download_button(
-        f"{document_name} PDF 다운로드",
+        "PDF 다운로드" if key and ":prep:" not in key else f"{document_name} PDF 다운로드",
         data=lambda: build_recipe_pdf(name, sections, document_name, cover),
         file_name=f"{safe_name}_{document_name.replace(' ', '')}.pdf",
         mime="application/pdf",
@@ -417,43 +437,38 @@ def recipe_instruction_sections(recipe_file, recipe, photos):
 
 
 def render_recipe_instructions(st, recipe_file, recipe, photos):
-    st.markdown("### 조리법")
+    st.markdown('<div class="ht-title">조리 순서</div>', unsafe_allow_html=True)
     if recipe.get("review_note"):
         st.caption(recipe["review_note"])
-    preparation = recipe.get("preparation")
-    sections = (["조리 전 준비"] if preparation else []) + ["조리", "제공법"]
-    numbered = dict(zip(sections, ("①", "②", "③")))
-    st.caption(" → ".join(f"{numbered[section]} {section}" for section in sections))
-    if preparation:
-        st.markdown("#### ① 조리 전 준비")
-        st.markdown("\n".join(f"- {item}" for item in preparation))
-        st.divider()
-    st.markdown(f"#### {numbered['조리']} 조리")
+    if recipe.get("preparation"):
+        st.markdown("#### 조리 전 준비")
+        st.markdown("\n".join(f"- {item}" for item in recipe["preparation"]))
+    number = 0
     for index, step in enumerate(recipe["steps"], start=1):
         if len(recipe["steps"]) > 1:
             st.markdown(f"**{step['title']}**")
-        for position, column in enumerate(st.columns(3), start=1):
-            photo_column = column.container(border=True)
+        for position in range(1, max(3, len(step.get("photo_notes", []))) + 1):
             note = photo_note(step, position)
             photo = step_photo(recipe_file.parent, note, photos, index, position)
+            if not photo and not any(note.get(k) for k in ("title", "description", "caution")):
+                continue
+            number += 1
+            title = note.get("title") or (step.get("title", "") if len(recipe["steps"]) == 1 else "")
+            title = re.sub(r"^\d+단계\s*[·.:)\-]\s*", "", title)
+            st.markdown(f'<div class="ht-note"><span class="ht-number">{number}</span>{escape(title)}</div>',
+                        unsafe_allow_html=True)
             if photo:
-                photo_column.image(str(photo) if isinstance(photo, Path) else photo, use_container_width=True)
-            else:
-                photo_column.markdown(
-                    f'<div class="recipe-photo-slot">사진 {position} 추가 예정</div>',
-                    unsafe_allow_html=True,
-                )
-            if note.get("title"):
-                photo_column.markdown(f"**{note['title']}**")
-            photo_column.write(note.get("description") or "조리 설명 추가 예정")
+                st.image(str(photo) if isinstance(photo, Path) else photo, width=250)
+            if note.get("description"):
+                st.write(note["description"])
             caution = note.get("caution", "").strip()
             if caution:
-                photo_column.markdown(
-                    f'<small style="color:#d32f2f">주의사항 · {escape(caution)}</small>',
-                    unsafe_allow_html=True,
-                )
+                st.markdown(f'<small style="color:#a12a35">주의사항 · {escape(caution)}</small>',
+                            unsafe_allow_html=True)
+    if not number:
+        st.caption("조리 설명 추가 예정")
     st.divider()
-    st.markdown(f"#### {numbered['제공법']} 제공법")
+    st.markdown('<div class="ht-title">제공 방법</div>', unsafe_allow_html=True)
     st.write(recipe.get("serving_method") or "제공 방법 추가 예정")
     serving_caution = recipe.get("serving_caution", "").strip()
     if serving_caution:

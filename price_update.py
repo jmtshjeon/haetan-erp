@@ -211,8 +211,10 @@ def show_price_update(st, get_connection, record_price_change, mark_cost_update)
             on_click=st.session_state.update,
             args=({"view_mode": "가맹점 화면", "franchise_menu": "식재료단가 · 푸디스트 기준"},),
         )
-    st.write("푸디스트 즐겨찾기 파일을 올리고, 앱 포장 기준과 조회 규격을 비교한 뒤 단가를 저장하세요.")
-    upload = st.file_uploader("푸디스트 즐겨찾기 파일", type=["xlsx", "csv"])
+    with st.container(key="panel-price-upload"):
+        st.markdown("#### 푸디스트 단가 파일")
+        st.caption("01  파일 선택　 /　 02  규격과 단가 비교　 /　 03  선택한 품목 저장")
+        upload = st.file_uploader("푸디스트 즐겨찾기 파일", type=["xlsx", "csv"])
     if upload is None:
         return
     upload_signature = sha256(upload.getbuffer()).hexdigest()
@@ -249,7 +251,8 @@ def show_price_update(st, get_connection, record_price_change, mark_cost_update)
         for name in ("기존 단가", "업로드 파일 단가", "변동액")
     }
     if changes:
-        st.markdown("#### 바뀐 단가")
+        st.markdown(f"#### 단가 변경 후보 · {len(changes):,}건")
+        st.caption("포장 규격과 변경 금액을 확인한 후 반영할 품목을 선택하세요.")
         signature = sha256(repr(changes).encode("utf-8")).hexdigest()
         state_key = "price_update_bulk_selection"
         saved_signature, revision, select_all = st.session_state.get(state_key, ("", 0, False))
