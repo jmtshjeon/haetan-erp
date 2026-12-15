@@ -287,15 +287,38 @@ else:
 
 st.markdown("""
 <style>
+/* Native controls and popovers follow the same palette as the Streamlit grid. */
+:root,body,[role="dialog"],[role="listbox"]{color-scheme:only light}
+:root{--ht-paper:#fff;--ht-ink:#232832;--ht-accent:#293680;--ht-tint:#eef0fa;--ht-rule:#e5e9f0}
+:is(.stApp,[role="dialog"]) :is(input,select,textarea){
+ accent-color:var(--ht-accent);caret-color:var(--ht-accent)}
+:is(.stApp,[role="dialog"]) :is(input,textarea)::placeholder{
+ color:#697387;opacity:1;-webkit-text-fill-color:#697387}
+:is(.stApp,[role="dialog"]) :is([data-testid="stTextInputRootElement"],[data-testid="stNumberInputContainer"],
+ [data-testid="stTextAreaRootElement"],[data-testid="stSelectbox"] [role="group"],
+ [data-testid="stMultiSelect"] [role="group"],[data-testid="stDateInput"] [role="group"]){
+ color:var(--ht-ink);background:var(--ht-paper)}
+:is(.stApp,[role="dialog"]) :is([data-testid="stTextInputRootElement"],[data-testid="stSelectbox"] [role="group"],
+ [data-testid="stNumberInputContainer"],[data-testid="stTextAreaRootElement"]):focus-within{
+ outline:2px solid var(--ht-accent);outline-offset:1px}
+[data-testid="stTable"] table,.stApp .recipe-table{background:var(--ht-paper);color:var(--ht-ink)}
+[data-testid="stTable"] table :is(td,th),.stApp .recipe-table :is(td,th){border-color:var(--ht-rule)!important}
+[data-testid="stTable"] thead th,.stApp .recipe-table thead th{
+ background:var(--ht-tint);color:var(--ht-accent)}
+[data-testid="stDataFrame"],[data-testid="stDataEditor"]{color-scheme:only light;background:var(--ht-paper)}
+[role="listbox"]{color:var(--ht-ink);background:var(--ht-paper)}
+[role="listbox"] [role="option"]:is(:hover,[aria-selected="true"],[data-focused]){
+ color:var(--ht-accent);background:var(--ht-tint)}
+
 .stApp, [data-testid="stSidebar"], [data-baseweb="popover"] {
  color-scheme:light; --ht:#293680; --line:#e5e9f0; --muted:#667188;
  --st-background-color:#fff; --st-secondary-background-color:#f5f6f8;
- --st-text-color:#202535; --st-primary-color:#293680; --st-border-color:#e2e6ee;
- color:#202535; background:#f5f6f8; letter-spacing:-.025em;
+ --st-text-color:#232832; --st-primary-color:#293680; --st-border-color:#e5e9f0;
+ color:#232832; background:#f5f6f8; letter-spacing:-.025em;
 }
 [data-testid="stHeader"]{background:#f5f6f8!important}
 [data-testid="stMainBlockContainer"]{max-width:1230px;padding:4rem 2rem 6rem}
-.stApp :is(h1,h2,h3,h4,h5){color:#202535;letter-spacing:-.045em}
+.stApp :is(h1,h2,h3,h4,h5){color:#232832;letter-spacing:-.045em}
 .stApp h3{font-size:1.62rem}
 .stApp [data-testid="stCaptionContainer"]{color:#616e82}
 .stApp :is([data-testid="stForm"],[data-testid="stExpander"] details,[data-testid="stMetric"],
@@ -305,9 +328,9 @@ st.markdown("""
 .stApp [data-testid="stMetric"]{padding:1rem;overflow-wrap:anywhere}
 .stApp [data-testid="stMetricValue"]{color:#293680;font-weight:750;font-size:1.55rem}
 .stApp :is([data-baseweb="input"],[data-baseweb="select"]>div,textarea,[data-baseweb="textarea"]){
- background:#fff!important;color:#202535!important;border-radius:11px}
-.stApp input, .stApp [data-baseweb="select"] *{color:#202535!important;-webkit-text-fill-color:#202535}
-[data-baseweb="popover"] [role="listbox"],[data-baseweb="popover"] [role="option"]{color:#202535;background:white}
+ background:#fff!important;color:#232832!important;border-radius:11px}
+.stApp input, .stApp [data-baseweb="select"] *{color:#232832!important;-webkit-text-fill-color:#232832}
+[data-baseweb="popover"] [role="listbox"],[data-baseweb="popover"] [role="option"]{color:#232832;background:white}
 [data-baseweb="popover"] [role="option"]:hover{background:#eef0fa}
 .stApp button[kind="secondary"],.stApp button[kind="secondaryFormSubmit"]{
  border:1px solid #dfe4ef;border-radius:11px;color:#293680;background:#fff}
@@ -320,12 +343,12 @@ st.markdown("""
 .stApp [data-testid="stButtonGroup"] button{border-radius:24px;background:#f2f4f8;border-color:transparent;color:#4d596f}
 .stApp [data-testid="stButtonGroup"] button:is([aria-pressed="true"],[kind*="Active"],[kind*="Primary"]){background:#293680;color:white}
 .stApp :is([data-testid$="RootElement"],[data-testid="stSelectbox"] [role="group"],[data-testid="stNumberInput"] [role="group"]){
- color:#202535!important;background:#f5f6f8!important;border-color:#dfe4ef!important}
+ color:#232832!important;background:#fff!important;border-color:#d5dae6!important}
 .stApp :is([data-testid="stWidgetLabel"],[data-testid="stMetricLabel"],[data-testid="stSelectbox"] [role="group"],[data-testid="stSidebarCollapsedControl"],[data-testid="stExpandSidebarButton"],[data-testid="stHeader"] button,[role="tab"]){color:#293680!important}
 .stApp [data-testid="stButtonGroup"] button[aria-checked="true"]{background:#293680!important;color:#fff!important;border-color:#293680!important}
 .stApp [data-testid="stButtonGroup"] button p{color:inherit!important}
 .stApp [role="tab"][aria-selected="true"]{box-shadow:inset 0 -3px #293680}
-.stApp [data-testid="stRadio"] label,.stApp summary,.stApp [data-testid="stCheckbox"] label{color:#202535}
+.stApp [data-testid="stRadio"] label,.stApp summary,.stApp [data-testid="stCheckbox"] label{color:#232832}
 .stApp [data-testid="stCaptionContainer"] p{color:#657086}
 .stApp [data-testid="stSidebar"]{background:#fff!important}
 .stApp .st-key-panel-nav [data-testid="stColumn"] button {width:100%}
@@ -359,7 +382,7 @@ st.markdown("""
 .ht-feature{border-radius:16px;overflow:hidden;position:relative;min-height:225px;background:#293680}
 .ht-feature img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .ht-feature strong{position:absolute;inset:auto 0 0;padding:48px 20px 18px;background:linear-gradient(transparent,#0d122ade);color:white;font-size:1.35rem}
-.mobile-cost-card{background:white;color:#202535}
+.mobile-cost-card{background:white;color:#232832}
 @media(max-width:767px){
  [data-testid="stMainBlockContainer"]{padding:3.5rem .9rem 7rem}
  .stApp [class*="st-key-panel-"]{padding:1rem;border-radius:15px}
@@ -393,11 +416,11 @@ st.markdown("""
 .stApp .st-key-task-grid button:hover{background:#f9faff;border-color:#8898d1}
 .st-key-task-grid button [data-testid="stIconMaterial"]{background:#eef0fa;padding:11px;border-radius:13px;font-size:24px;margin-right:6px}
 .st-key-task-grid button p{color:#697387;font-size:.88rem;line-height:1.75;text-align:left}
-.st-key-task-grid button strong{color:#202535;font-size:1.06rem}
+.st-key-task-grid button strong{color:#232832;font-size:1.06rem}
 .st-key-task-grid button:after{content:"›";margin-left:auto;font-size:24px;color:#8792ad}
-.stApp [data-testid="stDialog"] [role="dialog"],[data-testid="stDialog"] [role="dialog"]{color-scheme:light;background:white;color:#202535}
-[data-testid="stDialog"] [data-testid="stTextInputRootElement"]{background:#f5f6f8!important;color:#202535}
-[data-testid="stDialog"] input,[data-testid="stDialog"] label,[data-testid="stDialog"] h2,[data-testid="stDialog"] summary{color:#202535!important}
+.stApp [data-testid="stDialog"] [role="dialog"],[data-testid="stDialog"] [role="dialog"]{color-scheme:light;background:white;color:#232832}
+[data-testid="stDialog"] [data-testid="stTextInputRootElement"]{background:#fff!important;color:#232832}
+[data-testid="stDialog"] input,[data-testid="stDialog"] label,[data-testid="stDialog"] h2,[data-testid="stDialog"] summary{color:#232832!important}
 [data-testid="stDialog"] button[kind="primaryFormSubmit"]{color:#fff;background:#293680;border-color:#293680}
 @media(max-width:900px){
  .ht-account,.st-key-task-grid button:after{display:none}
@@ -427,7 +450,7 @@ st.markdown("""
  .st-key-task-grid button p{font-size:.72rem}
  .ht-stat strong{font-size:.69rem}
 }
-[data-testid="stDialog"] [role="dialog"] [data-testid="stMarkdownContainer"] :is(p,strong,li){color:#202535!important}
+[data-testid="stDialog"] [role="dialog"] [data-testid="stMarkdownContainer"] :is(p,strong,li){color:#232832!important}
 [data-testid="stDialog"] [role="dialog"] [data-testid="stCaptionContainer"] p{color:#58647d!important}
 [data-testid="stDialog"] [role="dialog"] button svg{color:#293680!important}
 [data-testid="stDialog"] [role="dialog"] [data-testid="stFormSubmitButton"] button p{color:#fff!important}
