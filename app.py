@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
-import sqlite3
+import psycopg
+import numpy as np
 import os
 import io
 import re
@@ -12,97 +13,100 @@ from recipe_view import MENU_BOARD_ORDER, find_menu_photo, menu_board_category
 # --- [설정] 관리자 비밀번호 ---
 ADMIN_PASSWORD = os.getenv("HAETAN_ADMIN_PASSWORD")
 
-# --- 1. 데이터베이스(SQLite) 초기화 ---
+# --- 1. Supabase PostgreSQL 연결 (Streamlit Secrets 사용) ---
 APP_DIR = Path(__file__).resolve().parent
-DB_FILE = APP_DIR / "haetan_cost_management.db"
 
-def init_db():
-    conn = sqlite3.connect(DB_FILE)
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS ingredients (
-            item_code TEXT PRIMARY KEY,
-            item_name TEXT NOT NULL,
-            tax_type TEXT DEFAULT '과세',
-            supply_price REAL DEFAULT 0,
-            loss_rate REAL DEFAULT 0,
-            total_capacity REAL DEFAULT 1000,
-            unit TEXT DEFAULT 'g' 
-        )
-    """)
-    try:
-        cursor.execute("ALTER TABLE ingredients ADD COLUMN unit TEXT DEFAULT 'g'")
-    except sqlite3.OperationalError:
-        pass 
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS menu_bom (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            menu_type TEXT,
-            menu_name TEXT,
-            sell_price_or_weight REAL,
-            ingredient_name TEXT,
-            input_qty REAL,
-            remarks TEXT DEFAULT '' 
-        )
-    """)
-    
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS menu_prices (
-            menu_name TEXT PRIMARY KEY,
-            sell_price REAL DEFAULT 0
-        )
-    """)
-    
-    cursor.execute("UPDATE ingredients SET item_name = TRIM(item_name)")
-    cursor.execute("UPDATE menu_bom SET ingredient_name = TRIM(ingredient_name), menu_name = TRIM(menu_name)")
-    cursor.execute("UPDATE menu_prices SET menu_name = TRIM(menu_name)")
+class PostgresCursor:
+    """기존 앱/보조 모듈의 DB-API 호출을 PostgreSQL에 연결한다."""
 
-    cursor.execute("SELECT menu_name, MAX(sell_price_or_weight) FROM menu_bom WHERE menu_type != '프랩' GROUP BY menu_name")
-    for row in cursor.fetchall():
-        cursor.execute("INSERT OR IGNORE INTO menu_prices (menu_name, sell_price) VALUES (?, ?)", (row[0], row[1]))
+    def __init__(self, cursor):
+        self._cursor = cursor
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS price_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            item_code TEXT,
-            item_name TEXT,
-            old_price REAL,
-            new_price REAL,
-            change_amount REAL,
-            update_date DATETIME DEFAULT (datetime('now', 'localtime'))
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS app_update_dates (
-            section TEXT PRIMARY KEY,
-            updated_on TEXT NOT NULL
-        )
-    """)
-    conn.commit()
-    conn.close()
+    def execute(self, query, params=None):
+        # 보조 모듈 price_update.py의 SQLite NULL-안전 비교를 PostgreSQL 구문으로 변환
+        query = re.sub(r"\bIS\s+\?", "IS NOT DISTINCT FROM ?", query, flags=re.I)
+        query = query.replace("?", "%s")
+        values = params if params is not None else ()
+        values = tuple(value.item() if isinstance(value, np.generic) else value for value in values)
+        self._cursor.execute(query, values)
+        return self
 
-init_db()
+    def fetchone(self):
+        return self._cursor.fetchone()
+
+    def fetchall(self):
+        return self._cursor.fetchall()
+
+    def __iter__(self):
+        return iter(self._cursor)
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+    @property
+    def description(self):
+        return self._cursor.description
+
+    def close(self):
+        self._cursor.close()
+
+
+class PostgresConnection:
+    """기존 코드의 conn.execute / conn.cursor / with conn 인터페이스 유지."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def cursor(self):
+        return PostgresCursor(self._conn.cursor())
+
+    def execute(self, query, params=None):
+        return self.cursor().execute(query, params)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+    def __enter__(self):
+        self._conn.__enter__()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return self._conn.__exit__(exc_type, exc_value, traceback)
+
 
 def get_connection():
-    return sqlite3.connect(DB_FILE)
-
-
-def download_database_snapshot():
-    with closing(get_connection()) as source, closing(sqlite3.connect(":memory:")) as snapshot:
-        source.backup(snapshot)
-        return snapshot.serialize()
+    config = st.secrets["connections"]["supabase"]
+    return PostgresConnection(psycopg.connect(
+        host=config["host"],
+        port=int(config["port"]),
+        dbname=config["dbname"],
+        user=config["user"],
+        password=config["password"],
+        sslmode="require",
+        connect_timeout=10,
+    ))
 
 
 def mark_cost_update(cursor):
     cursor.execute("""
-        INSERT OR REPLACE INTO app_update_dates (section, updated_on)
-        VALUES ('menu_cost', date('now', '+9 hours'))
+        INSERT INTO app_update_dates (section, updated_on)
+        VALUES ('menu_cost', (NOW() AT TIME ZONE 'Asia/Seoul')::date::text)
+        ON CONFLICT (section) DO UPDATE SET updated_on = EXCLUDED.updated_on
     """)
 
 
 def price_update_date(conn):
-    return conn.execute("SELECT MAX(substr(update_date, 1, 10)) FROM price_history").fetchone()[0]
+    return conn.execute(
+        "SELECT MAX(to_char(update_date, 'YYYY-MM-DD')) FROM price_history"
+    ).fetchone()[0]
 
 
 def record_price_change(cursor, code, name, old_price, new_price):
@@ -433,30 +437,18 @@ def show_menu_cost_detail(selected_m_name, df_bom, price_dict, unit_prices):
 if menu == "필독 · 관리자 모드 활용":
     st.subheader("필독 · 관리자 모드 활용")
     st.markdown("""
-### 매월 한 번 · 푸디스트 단가 갱신
+ ### 매월 한 번 · 푸디스트 단가 갱신
 
-1. **푸디스트에서 엑셀 받기** · 해탄 원가관리용 즐겨찾기의 엑셀을 내려받고, 파일명에 날짜를 붙여 본사 공용 폴더에 보관해요.
-2. **앱에 엑셀 올리기** · 관리자 로그인 후 **단가 갱신 → 푸디스트 즐겨찾기 파일**에서 엑셀을 선택해요. 엑셀에 없는 품목의 단가는 그대로 유지돼요.
-3. **바뀐 단가 저장하기** · 규격과 가격을 확인해 바꿀 행에 체크한 뒤 **선택한 단가 N건 저장**을 눌러요. 화면에서 **저장 완료**를 확인해요.
-4. **확인 필요 처리하기** · 품목을 하나씩 골라요. 지금 값이 맞으면 **기존 값 유지 · 확인 완료**, 바꿀 값이 있으면 단가와 포장용량을 확인한 뒤 **확인한 품목 저장**을 눌러요.
-5. **최신 앱 DB 받기** · 같은 화면 아래의 **최신 앱 DB 내려받기 → 최신 앱 DB 다운로드**를 눌러요. 받은 파일 이름은 `haetan_cost_management.db`예요.
-6. **GitHub에 올리기** · 앱 저장소의 `main`에서 **Add file → Upload files**를 누르고, `app.py`가 있는 위치에 DB 파일을 올려 **Commit changes**를 눌러요. 파일 이름에 `(1)`이 붙었다면 업로드 전에 원래 이름으로 맞춰요.
-7. **가맹점 화면에서 확인하기** · 배포 후 **식재료단가 → 현재 단가 / 변동 이력**에서 이번에 바꾼 품목의 상품코드로 검색해요.
+ 1. 푸디스트에서 즐겨찾기 엑셀을 내려받아요.
+ 2. **단가 갱신** 화면에 엑셀을 업로드하고 포장 규격과 가격을 확인해요.
+ 3. 변경할 품목을 선택하고 **저장** 버튼을 눌러요.
+ 4. **식재료단가 · 푸디스트 기준** 화면에서 변경 결과를 확인해요.
 
-앱에서 저장한 뒤 5~6단계까지 마쳐야 다음 재배포에도 이번 단가와 변동 이력이 남아요.
+ **식재료 단가, 메뉴 원가 구성, 기준 판매가와 변동 이력은 Supabase에 직접 저장됩니다.**
+ SQLite DB 파일을 다운로드하거나 GitHub에 다시 업로드할 필요가 없습니다.
 
-**업무가 바뀐 경우에만 수정해요.**
-
-- 시장·직발주 단가, 포장용량, 손실률은 **식재료 정보 관리**에서 수정해요.
-- 메뉴에 쓰는 재료·투입량이나 프랩 완성중량은 **원가용 레시피 관리**에서 수정해요. 전체 파일을 올릴 때는 전체 메뉴와 프랩이 들어 있는지 확인해요.
-- 본사 기준판매가는 **가맹점 화면 → 해탄 메뉴 원가 및 마진표 → 기준 판매가 수정**에서 저장해요. 메뉴 상세의 ‘우리 매장 판매가’는 비교용이에요.
-- 조리 설명과 사진은 **가맹점 화면 → 조리 매뉴얼 → 레시피 수정**에서 미리 본 뒤 저장해요.
-
-**담당자가 바뀌면**
-
-본사 공용 위치에 최신 원가 DB, 기준 엑셀, 레시피와 사진, 마지막 반영일을 남겨요. 새 담당자와 대체 담당자에게 보관 위치와 갱신 순서를 알려주고, 한 번 직접 갱신해 보도록 해요. 관리자 접근 설정은 인수인계 시 본사에서 관리해요.
-
-웹 앱에서 저장한 데이터와 사진은 재배포 후 보존이 보장되지 않아요. 운영에 쓰는 최신 파일은 본사 공용 위치에 별도로 보관해요.
+ **주의:** 조리 매뉴얼의 사진 및 설명 편집은 별도 파일 방식이므로 현재 배포 환경에서는
+ 재배포 후 보존되지 않을 수 있습니다. 해당 자료는 별도로 관리해 주세요.
 """)
 
 elif menu == "해탄 메뉴 원가 및 마진표":
@@ -614,7 +606,7 @@ elif menu == "해탄 메뉴 원가 및 마진표":
                         conn = get_connection()
                         cursor = conn.cursor()
                         for _, row in edited_df.iterrows():
-                            cursor.execute("INSERT OR REPLACE INTO menu_prices (menu_name, sell_price) VALUES (?, ?)", (row['메뉴명'], row['적용 판매가(원)']))
+                            cursor.execute("INSERT INTO menu_prices (menu_name, sell_price) VALUES (?, ?) ON CONFLICT (menu_name) DO UPDATE SET sell_price = EXCLUDED.sell_price", (row['메뉴명'], row['적용 판매가(원)']))
                         mark_cost_update(cursor)
                         conn.commit()
                         conn.close()
@@ -701,9 +693,9 @@ elif menu == "원가용 레시피 관리":
                         
                                 if menu_cat != '프랩':
                                     if w_val > 0:
-                                        cursor.execute("INSERT OR REPLACE INTO menu_prices (menu_name, sell_price) VALUES (?, ?)", (m_name, w_val))
+                                        cursor.execute("INSERT INTO menu_prices (menu_name, sell_price) VALUES (?, ?) ON CONFLICT (menu_name) DO UPDATE SET sell_price = EXCLUDED.sell_price", (m_name, w_val))
                                     else:
-                                        cursor.execute("INSERT OR IGNORE INTO menu_prices (menu_name, sell_price) VALUES (?, 0)", (m_name,))
+                                        cursor.execute("INSERT INTO menu_prices (menu_name, sell_price) VALUES (?, 0) ON CONFLICT (menu_name) DO NOTHING", (m_name,))
 
                                 cursor.execute("""
                                     INSERT INTO menu_bom (menu_type, menu_name, sell_price_or_weight, ingredient_name, input_qty, remarks)
@@ -747,9 +739,9 @@ elif menu == "원가용 레시피 관리":
                         
                         if menu_cat != '프랩':
                             if w_val > 0:
-                                cursor.execute("INSERT OR REPLACE INTO menu_prices (menu_name, sell_price) VALUES (?, ?)", (m_name, w_val))
+                                cursor.execute("INSERT INTO menu_prices (menu_name, sell_price) VALUES (?, ?) ON CONFLICT (menu_name) DO UPDATE SET sell_price = EXCLUDED.sell_price", (m_name, w_val))
                             else:
-                                cursor.execute("INSERT OR IGNORE INTO menu_prices (menu_name, sell_price) VALUES (?, 0)", (m_name,))
+                                cursor.execute("INSERT INTO menu_prices (menu_name, sell_price) VALUES (?, 0) ON CONFLICT (menu_name) DO NOTHING", (m_name,))
                                 
                         cursor.execute("""
                             INSERT INTO menu_bom (menu_type, menu_name, sell_price_or_weight, ingredient_name, input_qty, remarks)
@@ -787,8 +779,15 @@ elif menu == "식재료 정보 관리":
                         conn = get_connection()
                         cursor = conn.cursor()
                         cursor.execute("""
-                            INSERT OR REPLACE INTO ingredients (item_code, item_name, tax_type, supply_price, loss_rate, total_capacity, unit)
+                            INSERT INTO ingredients (item_code, item_name, tax_type, supply_price, loss_rate, total_capacity, unit)
                             VALUES (?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT (item_code) DO UPDATE SET
+                              item_name = EXCLUDED.item_name,
+                              tax_type = EXCLUDED.tax_type,
+                              supply_price = EXCLUDED.supply_price,
+                              loss_rate = EXCLUDED.loss_rate,
+                              total_capacity = EXCLUDED.total_capacity,
+                              unit = EXCLUDED.unit
                         """, (item_code.strip(), item_name.strip(), tax_type, supply_price, loss_rate, total_capacity, unit_type))
                         conn.commit()
                         conn.close()
@@ -857,15 +856,7 @@ elif menu == "단가 갱신":
         from price_update import show_price_update
 
         show_price_update(st, get_connection, record_price_change, mark_cost_update)
-        with st.expander("최신 앱 DB 내려받기"):
-            st.caption("단가 검토와 저장이 끝나면 최신 앱 DB를 내려받아 GitHub의 같은 이름 파일을 교체하세요. 이후 배포에서도 이 파일의 단가를 사용합니다.")
-            st.download_button(
-                "최신 앱 DB 다운로드",
-                data=download_database_snapshot,
-                file_name="haetan_cost_management.db",
-                mime="application/octet-stream",
-                on_click="ignore",
-            )
+        st.caption("변경한 단가는 Supabase 데이터베이스에 바로 저장되며 앱 재배포 후에도 유지됩니다.")
 
 elif menu == "식재료단가 · 푸디스트 기준":
     st.subheader("식재료단가 · 푸디스트 기준")
@@ -875,7 +866,7 @@ elif menu == "식재료단가 · 푸디스트 기준":
             SELECT item_code AS 상품코드, item_name AS 식재료,
                    supply_price AS 기준단가, total_capacity AS 포장용량, unit AS 단위
             FROM ingredients
-            WHERE item_code GLOB 'F[0-9]*'
+            WHERE item_code ~ '^F[0-9]'
             ORDER BY item_name
         """, conn)
         changes = pd.read_sql_query("""
@@ -883,7 +874,7 @@ elif menu == "식재료단가 · 푸디스트 기준":
                    item_name AS 식재료, old_price AS "기존 단가",
                    new_price AS "새 단가", change_amount AS 변동액
             FROM price_history
-            WHERE item_code GLOB 'F[0-9]*'
+            WHERE item_code ~ '^F[0-9]'
             ORDER BY update_date DESC, id DESC
         """, conn)
     if price_date:
