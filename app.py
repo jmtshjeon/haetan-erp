@@ -3,7 +3,8 @@ import pandas as pd
 import psycopg
 import numpy as np
 import os
-from secrets import compare_digest
+from secrets import compare_digest, token_bytes
+from hmac import digest
 from base64 import b64encode
 import io
 import re
@@ -12,8 +13,28 @@ from contextlib import closing
 from html import escape
 from recipe_view import MENU_BOARD_ORDER, find_menu_photo, menu_board_category
 
-# --- [설정] 관리자 비밀번호 ---
-ADMIN_PASSWORD = os.getenv("HAETAN_ADMIN_PASSWORD")
+# Streamlit Secrets 최상위 문자열은 환경 변수로 제공됩니다.
+ADMIN_PASSWORD = os.getenv("HAETAN_ADMIN_PASSWORD", "")
+VIEWER_PASSWORD = os.getenv("HAETAN_VIEWER_PASSWORD", "")
+
+
+@st.cache_resource(show_spinner=False)
+def session_key():
+    return token_bytes(32)
+
+
+def session_tag(role, password):
+    return digest(session_key(), (role + ":" + password).encode(), "sha256")
+
+
+def current_role():
+    tag = st.session_state.get("_ht_login_tag")
+    if isinstance(tag, bytes):
+        for role, secret in (("admin", ADMIN_PASSWORD), ("viewer", VIEWER_PASSWORD)):
+            if compare_digest(tag, session_tag(role, secret)):
+                return role
+    return None
+
 
 # --- 1. Supabase PostgreSQL 연결 (Streamlit Secrets 사용) ---
 APP_DIR = Path(__file__).resolve().parent
@@ -217,7 +238,7 @@ admin_menus = [ADMIN_HOME, *(name for name, _, _ in TASKS)]
 
 
 def enter_admin(target=ADMIN_HOME):
-    if ADMIN_PASSWORD and st.session_state.get("ht_authenticated") and target in admin_menus:
+    if current_role() == "admin" and target in admin_menus:
         st.session_state.update(view_mode="관리자 전용", admin_menu=target)
 
 
@@ -226,24 +247,55 @@ def enter_store():
 
 
 def sign_out():
-    # Discard this session's privileged editor state, including unsaved previews.
     st.session_state.clear()
-    enter_store()
 
 
-@st.dialog("관리자 로그인")
-def login_dialog():
-    st.caption("해탄 본사 관리 업무를 이용하려면 비밀번호를 입력하세요.")
-    with st.form("ht-access", clear_on_submit=True):
-        password = st.text_input("관리자 비밀번호", type="password", autocomplete="current-password")
-        submitted = st.form_submit_button("로그인", type="primary", width="stretch")
-    if submitted:
-        if ADMIN_PASSWORD and compare_digest(password.encode(), ADMIN_PASSWORD.encode()):
-            st.session_state["ht_authenticated"] = True
-            enter_admin()
-            st.rerun()
-        else:
-            st.error("로그인할 수 없습니다. 관리자 비밀번호를 확인하세요.")
+def show_login():
+    st.markdown("""
+    <style>
+    [data-testid="stMainBlockContainer"]:has(.st-key-access){
+      max-width:510px;padding:clamp(4.5rem,calc(48svh - 220px),16rem) 20px 36px}
+    .st-key-access .ht-heading{text-align:center;margin-bottom:8px}
+    .st-key-access .ht-heading img{width:92px;mix-blend-mode:multiply;margin-bottom:16px}
+    .st-key-access .ht-heading h1{font-size:1.65rem;letter-spacing:-.045em;
+      font-weight:800;padding:0 0 10px;line-height:1.35;color:#232832}
+    .st-key-access .ht-heading div{color:#5e6980;font-size:1rem}
+    .st-key-access [data-testid="stForm"]{background:white!important;padding:clamp(18px,5vw,28px);
+      border:1px solid #dfe4ee;border-radius:20px;box-shadow:0 8px 28px #29368008}
+    .st-key-access [data-testid="stTextInputRootElement"]{min-height:50px;border-radius:14px;
+      border:1px solid #cdd4e1;padding-left:6px}
+    .st-key-access [data-testid="stFormSubmitButton"] button{
+      min-height:48px;border-radius:14px;background:#293680;border:0}
+    .st-key-access [data-testid="stFormSubmitButton"] button:hover{background:#202b68}
+    .st-key-access [data-testid="stFormSubmitButton"] button p{color:#fff!important;font-weight:700}
+    .st-key-access .ht-note{display:flex;align-items:center;justify-content:center;gap:6px;
+      color:#5e6980;font-size:.88rem;margin-top:3px}
+    </style>""", unsafe_allow_html=True)
+    with st.container(key="access"):
+        st.markdown(f'<div class="ht-heading">{image_tag(logo)}<h1>해탄 조리·원가관리</h1>'
+                    '<div>비밀번호를 입력해 주세요.</div></div>', unsafe_allow_html=True)
+        with st.form("ht-login", clear_on_submit=True):
+            password = st.text_input("비밀번호", type="password", placeholder="비밀번호 입력",
+                                     autocomplete="current-password", label_visibility="collapsed")
+            submitted = st.form_submit_button("로그인", type="primary", width="stretch")
+            if submitted:
+                admin = compare_digest(password.encode(), ADMIN_PASSWORD.encode())
+                viewer = compare_digest(password.encode(), VIEWER_PASSWORD.encode())
+                if admin or viewer:
+                    sign_out()
+                    role = "admin" if admin else "viewer"
+                    st.session_state["_ht_login_tag"] = session_tag(role, password)
+                    if admin:
+                        enter_admin()
+                    else:
+                        enter_store()
+                    st.rerun()
+                st.error("비밀번호가 올바르지 않습니다. 다시 입력해 주세요.")
+            st.markdown('<div class="ht-note"><svg width="16" height="16" viewBox="0 0 24 24" '
+                        'fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">'
+                        '<rect x="4" y="10" width="16" height="12" rx="3"/>'
+                        '<path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v3"/></svg>'
+                        '가맹점 및 본사 담당자 전용</div>', unsafe_allow_html=True)
 
 
 @st.dialog("가맹점 이용안내")
@@ -271,18 +323,6 @@ def store_guide():
 
 인건비, 임대료, 배달 수수료 등은 포함되지 않습니다.
 """)
-
-
-is_admin = bool(ADMIN_PASSWORD and st.session_state.get("ht_authenticated"))
-in_admin = is_admin and st.session_state.get("view_mode") == "관리자 전용"
-if in_admin:
-    menu = st.session_state.get("admin_menu", ADMIN_HOME)
-    if menu not in admin_menus:
-        menu = ADMIN_HOME
-else:
-    menu = st.session_state.get("franchise_menu", "홈")
-    if menu not in franchise_menus:
-        menu = "홈"
 
 
 st.markdown("""
@@ -479,6 +519,32 @@ def image_tag(path):
         return ""
 
 
+# 로그인 전에는 메뉴, 조회 및 저장 경로를 실행하지 않습니다.
+if (not ADMIN_PASSWORD.strip() or not VIEWER_PASSWORD.strip()
+        or compare_digest(ADMIN_PASSWORD.encode(), VIEWER_PASSWORD.encode())):
+    sign_out()
+    st.error("로그인 설정을 확인할 수 없습니다. 본사 담당자에게 문의해 주세요.")
+    st.stop()
+
+role = current_role()
+if role is None:
+    if "_ht_login_tag" in st.session_state:
+        sign_out()
+    show_login()
+    st.stop()
+
+is_admin = role == "admin"
+in_admin = is_admin and st.session_state.get("view_mode") == "관리자 전용"
+if in_admin:
+    menu = st.session_state.get("admin_menu", ADMIN_HOME)
+    if menu not in admin_menus:
+        menu = ADMIN_HOME
+else:
+    menu = st.session_state.get("franchise_menu", "홈")
+    if menu not in franchise_menus:
+        menu = "홈"
+
+
 def navigate(target, selection=None):
     st.session_state["franchise_menu"] = target
     if selection is not None:
@@ -500,10 +566,7 @@ with st.container(key="panel-top"):
             store_guide()
         if is_admin:
             tools[1].button("관리자 홈", on_click=enter_admin, key="return-admin")
-        elif tools[1].button("관리자 로그인", type="primary"):
-            login_dialog()
-    if is_admin:
-        tools[2].button("로그아웃", on_click=sign_out)
+    tools[-1].button("로그아웃", on_click=sign_out)
 
 if not in_admin:
     with st.container(key="panel-nav"):
