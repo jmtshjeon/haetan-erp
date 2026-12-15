@@ -3,6 +3,7 @@ import pandas as pd
 import psycopg
 import numpy as np
 import os
+from secrets import compare_digest
 from base64 import b64encode
 import io
 import re
@@ -202,51 +203,87 @@ st.components.v1.html(
 logo = APP_DIR / "logo.png"
 if not logo.is_file():
     logo = APP_DIR / "logo.png.jpg"
-if logo.is_file():
-    st.sidebar.image(str(logo), width=145)
-st.sidebar.markdown(f"### {APP_NAME}")
+franchise_menus = ["홈", "해탄 메뉴 원가 및 마진표", "조리 매뉴얼", "식재료단가 · 푸디스트 기준"]
+ADMIN_HOME = "관리자 대시보드"
+TASKS = (
+    ("단가 갱신", "푸디스트 파일 비교", "upload_file"),
+    ("식재료 정보 관리", "단가와 포장 규격", "inventory_2"),
+    ("원가용 레시피 관리", "메뉴 구성과 투입량", "calculate"),
+    ("조리 매뉴얼 관리", "조리법과 사진 편집", "menu_book"),
+    ("기준 판매가 관리", "메뉴별 기준가 수정", "sell"),
+    ("관리자 이용안내", "업무 순서와 저장 안내", "help_outline"),
+)
+admin_menus = [ADMIN_HOME, *(name for name, _, _ in TASKS)]
 
-st.sidebar.markdown("---")
 
-input_pw = st.session_state.get("admin_password_input", "")
-is_admin = bool(ADMIN_PASSWORD) and input_pw == ADMIN_PASSWORD
+def enter_admin(target=ADMIN_HOME):
+    if ADMIN_PASSWORD and st.session_state.get("ht_authenticated") and target in admin_menus:
+        st.session_state.update(view_mode="관리자 전용", admin_menu=target)
 
-franchise_menus = [
-    "홈",
-    "해탄 메뉴 원가 및 마진표",
-    "조리 매뉴얼",
-    "식재료단가 · 푸디스트 기준",
-]
-admin_menus = ["필독 · 관리자 모드 활용", "단가 갱신", "식재료 정보 관리", "원가용 레시피 관리"]
-if is_admin and not st.session_state.get("was_admin"):
-    st.session_state["admin_menu"] = admin_menus[0]
-    st.session_state["view_mode"] = "관리자 전용"
-st.session_state["was_admin"] = is_admin
-if is_admin:
-    view = st.sidebar.radio("화면 선택", ["관리자 전용", "가맹점 화면"], key="view_mode")
-else:
-    view = "가맹점 화면"
-if view == "관리자 전용":
-    menu = st.sidebar.radio("[관리자 전용]", admin_menus, key="admin_menu")
+
+def enter_store():
+    st.session_state.update(view_mode="가맹점 화면", franchise_menu="홈")
+
+
+def sign_out():
+    # Discard this session's privileged editor state, including unsaved previews.
+    st.session_state.clear()
+    enter_store()
+
+
+@st.dialog("관리자 로그인")
+def login_dialog():
+    st.caption("해탄 본사 관리 업무를 이용하려면 비밀번호를 입력하세요.")
+    with st.form("ht-access", clear_on_submit=True):
+        password = st.text_input("관리자 비밀번호", type="password", autocomplete="current-password")
+        submitted = st.form_submit_button("로그인", type="primary", width="stretch")
+    if submitted:
+        if ADMIN_PASSWORD and compare_digest(password.encode(), ADMIN_PASSWORD.encode()):
+            st.session_state["ht_authenticated"] = True
+            enter_admin()
+            st.rerun()
+        else:
+            st.error("로그인할 수 없습니다. 관리자 비밀번호를 확인하세요.")
+
+
+@st.dialog("가맹점 이용안내")
+def store_guide():
+    st.caption("PC에서는 위쪽 메뉴를, 휴대폰에서는 아래쪽 메뉴를 선택하세요.")
+    st.markdown("""
+**홈**  
+카테고리별 평균 원가율과 최근 단가 변동을 확인하세요. 완성사진 위에서 메뉴를 고르고 **조리법 보기**를 누르면 매뉴얼로 이동합니다.
+
+**메뉴 원가**  
+메뉴명을 검색하거나 분류를 선택하세요. PC에서는 표의 행을, 휴대폰에서는 메뉴 이름을 눌러 원가와 마진을 확인할 수 있습니다. 휴대폰의 **원가 상세 · 우리 매장 판매가 비교**에서 가격을 바꿔 보세요. 비교용 금액은 저장되지 않습니다.
+
+**조리 매뉴얼**  
+검색과 분류로 메뉴를 찾고 기준 분량, 투입량, 조리 순서와 제공 방법을 확인하세요. **PDF 다운로드**로 인쇄용 매뉴얼을 받으세요.
+
+**식재료 단가**  
+식재료명이나 상품코드를 검색하고 **현재 단가**와 **변동 이력**을 번갈아 확인하세요.
+""")
+    with st.expander("원가율과 예상 마진 계산 예시"):
+        st.markdown("""
+판매가 **26,000원**, 식재료 원가 **8,000원**인 경우
+
+- 원가율은 8,000 ÷ 26,000 × 100으로 **30.8%**입니다.
+- 예상 마진은 26,000 − 8,000으로 **18,000원**입니다.
+
+인건비, 임대료, 배달 수수료 등은 포함되지 않습니다.
+""")
+
+
+is_admin = bool(ADMIN_PASSWORD and st.session_state.get("ht_authenticated"))
+in_admin = is_admin and st.session_state.get("view_mode") == "관리자 전용"
+if in_admin:
+    menu = st.session_state.get("admin_menu", ADMIN_HOME)
+    if menu not in admin_menus:
+        menu = ADMIN_HOME
 else:
     menu = st.session_state.get("franchise_menu", "홈")
     if menu not in franchise_menus:
         menu = "홈"
-    with st.sidebar.expander("보는 법"):
-        st.markdown(
-            "1. **원가 및 마진표**에서 메뉴 행을 눌러 상세를 확인해요. "
-            "우리 매장 판매가를 입력해 원가율과 마진을 비교할 수 있어요.\n"
-            "2. **조리 매뉴얼**에서 분류와 메뉴 이름을 눌러 조리법을 봐요.\n"
-            "3. **식재료단가**에서 현재 단가를 확인해요."
-        )
 
-st.sidebar.markdown("---")
-with st.sidebar.expander("관리자 로그인"):
-    st.text_input("관리자 비밀번호", type="password", key="admin_password_input")
-    if is_admin:
-        st.success("관리자 모드 활성화됨")
-    elif input_pw:
-        st.error("관리자 비밀번호를 확인해 주세요.")
 
 st.markdown("""
 <style>
@@ -307,7 +344,6 @@ st.markdown("""
 .st-key-panel-nav button p{font-weight:700}
 .ht-brand{display:flex;align-items:center;gap:.5rem;font:900 1.25rem Arial;color:#293680;letter-spacing:-.04em}
 .ht-brand img{width:46px}
-.st-key-mobile-brand{display:none}
 .stApp [data-testid="stSelectbox"] [role="group"] svg{color:#293680}
 .stApp [data-testid="stTabs"] [role="tablist"] [data-testid*="Highlight"]{background:#293680!important}
 .ht-title,.pc-cost-category{border-left:4px solid #293680;padding-left:11px;margin:6px 0 12px;font-size:1.1rem;font-weight:750}
@@ -326,13 +362,10 @@ st.markdown("""
 .mobile-cost-card{background:white;color:#202535}
 @media(max-width:767px){
  [data-testid="stMainBlockContainer"]{padding:3.5rem .9rem 7rem}
- .st-key-mobile-brand{display:flex;min-height:54px;background:white;padding:7px 14px;border-radius:15px}
- .st-key-mobile-brand .ht-brand{font-size:1.05rem}
- .st-key-mobile-brand img{width:36px}
  .stApp [class*="st-key-panel-"]{padding:1rem;border-radius:15px}
  .stApp .st-key-panel-nav{position:fixed;inset:auto 0 0;z-index:999;width:100%!important;padding:6px 5px calc(6px + env(safe-area-inset-bottom));border-radius:15px 15px 0 0;box-shadow:0 -4px 18px #1723600c}
  .st-key-panel-nav [data-testid="stHorizontalBlock"]{gap:2px}
- .st-key-panel-nav [data-testid="stColumn"]:first-child{display:none}
+ 
  .st-key-panel-nav button{padding:4px!important}
  .st-key-panel-nav button p{font-size:.82rem;white-space:nowrap}
  .stApp [data-testid="stButtonGroup"]>div{flex-wrap:nowrap;overflow-x:auto;max-width:100%}
@@ -340,6 +373,69 @@ st.markdown("""
  .stApp h3{font-size:1.35rem}
  .stApp [data-testid="stMetric"]{padding:.7rem}
  .stApp [data-testid="stMetricValue"]{font-size:1.25rem}
+}
+.stApp .st-key-panel-top{padding:.55rem 1rem}
+.st-key-panel-top [data-testid="stHorizontalBlock"],.st-key-summary-strip [data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;gap:8px}
+.st-key-panel-top [data-testid="stColumn"],.st-key-summary-strip [data-testid="stColumn"]{min-width:0!important}
+.st-key-panel-top [data-testid="stColumn"]:first-child{flex:1 1 auto!important}
+.st-key-panel-top [data-testid="stColumn"]:not(:first-child){flex:0 0 auto!important;width:auto!important}
+.st-key-panel-top button p{white-space:nowrap;font-weight:650}
+.st-key-panel-top button{min-height:42px}
+.stApp .st-key-panel-nav{padding:.35rem}
+.ht-account{color:#697387;font-weight:600;font-size:.88rem;margin-left:.35rem}
+.ht-stat{padding:19px;background:#fff;border:1px solid #e5e9f0;border-radius:16px}
+.ht-stat span{display:block;color:#677389;font-size:.9rem;margin-bottom:7px}
+.ht-stat strong{font-size:1.42rem;color:#293680;letter-spacing:-.04em;white-space:nowrap}
+.st-key-summary-strip [data-testid="stColumn"]{flex:1!important}
+.st-key-task-grid [data-testid="stHorizontalBlock"]{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.st-key-task-grid [data-testid="stColumn"]{width:100%!important;min-width:0!important}
+.stApp .st-key-task-grid button{width:100%;height:112px;justify-content:flex-start;text-align:left;padding:20px;border-radius:16px;border-color:#e2e6ef}
+.stApp .st-key-task-grid button:hover{background:#f9faff;border-color:#8898d1}
+.st-key-task-grid button [data-testid="stIconMaterial"]{background:#eef0fa;padding:11px;border-radius:13px;font-size:24px;margin-right:6px}
+.st-key-task-grid button p{color:#697387;font-size:.88rem;line-height:1.75;text-align:left}
+.st-key-task-grid button strong{color:#202535;font-size:1.06rem}
+.st-key-task-grid button:after{content:"›";margin-left:auto;font-size:24px;color:#8792ad}
+.stApp [data-testid="stDialog"] [role="dialog"],[data-testid="stDialog"] [role="dialog"]{color-scheme:light;background:white;color:#202535}
+[data-testid="stDialog"] [data-testid="stTextInputRootElement"]{background:#f5f6f8!important;color:#202535}
+[data-testid="stDialog"] input,[data-testid="stDialog"] label,[data-testid="stDialog"] h2,[data-testid="stDialog"] summary{color:#202535!important}
+[data-testid="stDialog"] button[kind="primaryFormSubmit"]{color:#fff;background:#293680;border-color:#293680}
+@media(max-width:900px){
+ .ht-account,.st-key-task-grid button:after{display:none}
+ .st-key-task-grid [data-testid="stHorizontalBlock"]{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .stApp .st-key-task-grid button{height:116px;padding:11px;align-items:flex-start;flex-direction:column;justify-content:center}
+ .st-key-task-grid button [data-testid="stIconMaterial"]{font-size:19px;padding:5px;border-radius:8px}
+ .st-key-task-grid button>div{flex-direction:column!important;gap:3px!important}
+ .st-key-task-grid button p,.st-key-task-grid button strong{white-space:normal!important;overflow:visible!important;word-break:keep-all}
+ .st-key-task-grid button strong{font-size:.92rem}
+ .st-key-task-grid button p{font-size:.78rem;line-height:1.55}
+ .stApp .st-key-panel-top{padding:6px 8px}
+ .st-key-panel-top .ht-brand{font-size:1rem;gap:3px}
+ .st-key-panel-top .ht-brand img{width:34px}
+ .st-key-panel-top button{padding:5px 8px!important}
+ .st-key-panel-top button p{font-size:.8rem}
+ .st-key-panel-top [data-testid="stHorizontalBlock"]{gap:4px}
+ .st-key-summary-strip [data-testid="stHorizontalBlock"]{gap:5px}
+ .ht-stat{padding:10px 7px;border-radius:11px}
+ .ht-stat span{font-size:.73rem}
+ .ht-stat strong{font-size:clamp(.76rem,3.4vw,1.1rem)}
+}
+@media(max-width:500px){.st-key-panel-top .ht-brand b{display:none}}
+@media(max-width:355px){
+ .st-key-panel-top button p{font-size:.72rem}
+ .st-key-panel-top button{padding:3px 5px!important}
+ .st-key-task-grid button strong{font-size:.8rem}
+ .st-key-task-grid button p{font-size:.72rem}
+ .ht-stat strong{font-size:.69rem}
+}
+[data-testid="stDialog"] [role="dialog"] [data-testid="stMarkdownContainer"] :is(p,strong,li){color:#202535!important}
+[data-testid="stDialog"] [role="dialog"] [data-testid="stCaptionContainer"] p{color:#58647d!important}
+[data-testid="stDialog"] [role="dialog"] button svg{color:#293680!important}
+[data-testid="stDialog"] [role="dialog"] [data-testid="stFormSubmitButton"] button p{color:#fff!important}
+[data-testid="stDialog"] [role="dialog"] [data-testid="stForm"]{border-color:#dce1ed}
+[data-testid="stDialog"] [role="dialog"] [data-testid="stAlert"] p{color:#a12a35!important}
+@media(max-width:380px){
+ .stApp .st-key-task-grid button{padding:6px!important}
+ .stApp .st-key-task-grid button strong{font-size:.82rem}
 }
 </style>
 """, unsafe_allow_html=True)
@@ -366,23 +462,32 @@ def navigate(target, selection=None):
         st.session_state["home_selection"] = selection
 
 
-if view == "가맹점 화면":
-    with st.container(key="mobile-brand"):
-        st.markdown(f'<div class="ht-brand">{image_tag(logo)}HAETAN</div>', unsafe_allow_html=True)
+with st.container(key="panel-top"):
+    actions = 3 if is_admin else 2
+    brand, *tools = st.columns([4] + [1] * actions, vertical_alignment="center")
+    badge = "본사 관리자" if in_admin else "가맹점"
+    brand.markdown(f'<div class="ht-brand">{image_tag(logo)}<b>HAETAN</b>'
+                   f'<span class="ht-account">{badge}</span></div>', unsafe_allow_html=True)
+    if in_admin:
+        tools[0].button("관리자 홈", on_click=enter_admin, key="admin-home",
+                        type="primary" if menu == ADMIN_HOME else "secondary")
+        tools[1].button("가맹점 화면", on_click=enter_store)
+    else:
+        if tools[0].button("이용안내"):
+            store_guide()
+        if is_admin:
+            tools[1].button("관리자 홈", on_click=enter_admin, key="return-admin")
+        elif tools[1].button("관리자 로그인", type="primary"):
+            login_dialog()
+    if is_admin:
+        tools[2].button("로그아웃", on_click=sign_out)
+
+if not in_admin:
     with st.container(key="panel-nav"):
-        brand, *links = st.columns([1.3, 1, 1, 1, 1], vertical_alignment="center")
-        brand.markdown(f'<div class="ht-brand">{image_tag(logo)}HAETAN</div>', unsafe_allow_html=True)
-        for col, target, label in zip(links, franchise_menus, ["홈", "메뉴 원가", "조리 매뉴얼", "식재료 단가"]):
+        for col, target, label in zip(st.columns(4), franchise_menus, ["홈", "메뉴 원가", "조리 매뉴얼", "식재료 단가"]):
             col.button(label, key=f"nav:{target}", type="primary" if target == menu else "secondary",
                        on_click=navigate, args=(target,), width="stretch")
-else:
-    with st.container(key="panel-admin"):
-        st.markdown(f'<div class="ht-brand">{image_tag(logo)}HAETAN <span class="ht-muted">본사 관리자</span></div>',
-                    unsafe_allow_html=True)
-        tabs = st.columns(4)
-        for col, label, target in zip(tabs, ["활용 안내", "단가 갱신", "식재료 관리", "레시피 관리"], admin_menus):
-            col.button(label, key=f"admin-nav:{target}", type="primary" if menu == target else "secondary",
-                       on_click=st.session_state.update, args=({"admin_menu": target},), width="stretch")
+
 
 OYSTER_COST_ESTIMATES = {
     "꽃삼겹 오징어굴보쌈": (43000, 17377),
@@ -620,28 +725,100 @@ def show_home():
         st.button("식재료 단가 전체 보기", on_click=navigate, args=(franchise_menus[3],), width="stretch")
 
 
+def selling_price_editor(df_summary, expanded=False):
+    if not is_admin:
+        return
+    with st.expander("기준 판매가 수정", expanded=expanded):
+        edited_df = st.data_editor(
+            df_summary,
+            column_config={
+                "카테고리": st.column_config.TextColumn("분류", disabled=True),
+                "메뉴명": st.column_config.TextColumn("메뉴명", disabled=True),
+                "적용 판매가(원)": st.column_config.NumberColumn("적용 판매가(원)", disabled=not is_admin, format="%d"),
+                "총 원가(원)": st.column_config.TextColumn("총 원가(원)", disabled=True),
+                "예상 마진(원)": st.column_config.TextColumn("예상 마진(원)", disabled=True),
+                "원가율(%)": st.column_config.TextColumn("원가율(%)", disabled=True)
+            },
+            width="stretch", hide_index=True
+        )
+        if st.button("💾 수정한 판매가 DB에 저장하기 (클릭 필수)"):
+            conn = get_connection()
+            cursor = conn.cursor()
+            for _, row in edited_df.iterrows():
+                cursor.execute("INSERT INTO menu_prices (menu_name, sell_price) VALUES (?, ?) ON CONFLICT (menu_name) DO UPDATE SET sell_price = EXCLUDED.sell_price", (row['메뉴명'], row['적용 판매가(원)']))
+            mark_cost_update(cursor)
+            conn.commit()
+            conn.close()
+            st.cache_data.clear() # 💡 데이터 변경 시 캐시 삭제
+            st.success("판매가가 성공적으로 변경 및 재계산되었습니다.")
+            st.rerun()
+
+
+def admin_dashboard():
+    if not is_admin:
+        return
+    st.subheader(ADMIN_HOME)
+    with closing(get_connection()) as conn:
+        item_count = conn.execute("SELECT COUNT(*) FROM ingredients").fetchone()[0]
+        menu_count = conn.execute("SELECT COUNT(DISTINCT TRIM(menu_name)) FROM menu_bom WHERE menu_type <> '프랩'").fetchone()[0]
+        updated = price_update_date(conn)
+        history = conn.execute("""
+            SELECT update_date, item_name, old_price, new_price, change_amount
+            FROM price_history ORDER BY update_date DESC, id DESC LIMIT 5
+        """).fetchall()
+    with st.container(key="summary-strip"):
+        stats = [("등록 식재료", f"{item_count:,}개"), ("메뉴 · 프랩 제외", f"{menu_count:,}개"),
+                 ("최근 단가 갱신", str(updated or "기록 없음"))]
+        for col, (label, value) in zip(st.columns(3), stats):
+            col.markdown(f'<div class="ht-stat"><span>{label}</span><strong>{escape(value)}</strong></div>',
+                         unsafe_allow_html=True)
+    st.markdown("#### 관리 업무")
+    with st.container(key="task-grid"):
+        for col, (name, note, icon) in zip(st.columns(len(TASKS)), TASKS):
+            col.button(f"**{name}**  \n{note}", key="task:" + name, icon=f":material/{icon}:",
+                       width="stretch", on_click=enter_admin, args=(name,))
+    with st.container(key="panel-history-admin"):
+        st.markdown("#### 최근 단가 변경 이력")
+        if not history:
+            st.caption("등록된 변경 이력이 없습니다.")
+        for date, name, old, new, delta in history:
+            before = f"{old:,.0f}" if old is not None else "—"
+            after = f"{new:,.0f}" if new is not None else "—"
+            diff = f"{delta:+,.0f}원" if delta is not None else "—"
+            color = "#a12a35" if (delta or 0) > 0 else "#087a63" if delta else "#697387"
+            st.markdown(f'<div class="ht-row"><span>{escape(str(name))}<br><small class="ht-muted">'
+                        f'{escape(str(date)[:10])} · {before} → {after}원</small></span>'
+                        f'<b style="color:{color}">{diff}</b></div>', unsafe_allow_html=True)
+
+
 if menu == "홈":
     show_home()
-elif menu == "필독 · 관리자 모드 활용":
-    st.subheader("필독 · 관리자 모드 활용")
-    st.markdown("""
- ### 매월 한 번 · 푸디스트 단가 갱신
+elif in_admin and menu == ADMIN_HOME:
+    admin_dashboard()
+elif in_admin and menu == "관리자 이용안내":
+    st.subheader("관리자 이용안내")
+    st.caption("위쪽 관리자 홈에서 업무를 선택하세요. 화면을 이동하기 전에 변경 내용을 저장하세요.")
+    with st.container(key="panel-admin-guide"):
+        st.markdown("""
+#### 매월 단가 갱신
+1. 푸디스트에서 즐겨찾기 파일을 내려받고 **단가 갱신**에서 업로드합니다.
+2. 포장 규격과 공급가를 대조하고 반영할 품목만 선택해 저장합니다.
+3. **가맹점 화면 → 식재료 단가 → 변동 이력**에서 결과를 확인합니다.
 
- 1. 푸디스트에서 즐겨찾기 엑셀을 내려받아요.
- 2. **단가 갱신** 화면에 엑셀을 업로드하고 포장 규격과 가격을 확인해요.
- 3. 변경할 품목을 선택하고 **저장** 버튼을 눌러요.
- 4. **식재료단가 · 푸디스트 기준** 화면에서 변경 결과를 확인해요.
+#### 원가와 판매가
+- **식재료 정보 관리**에서 단가, 총용량과 손실률을 확인합니다.
+- **원가용 레시피 관리**에서 메뉴별 식재료와 투입량을 관리합니다. 일괄 덮어쓰기 전에 기존 자료와 업로드 범위를 확인하세요.
+- **기준 판매가 관리**에서 적용 판매가를 바꾸고 저장합니다. 가맹점 화면의 판매가 비교는 기준가를 바꾸지 않습니다.
 
- **식재료 단가, 메뉴 원가 구성, 기준 판매가와 변동 이력은 Supabase에 직접 저장됩니다.**
- SQLite DB 파일을 다운로드하거나 GitHub에 다시 업로드할 필요가 없습니다.
-
- **주의:** 조리 매뉴얼의 사진 및 설명 편집은 별도 파일 방식이므로 현재 배포 환경에서는
- 재배포 후 보존되지 않을 수 있습니다. 해당 자료는 별도로 관리해 주세요.
+#### 조리 매뉴얼
+메뉴를 고르고 **레시피 수정 → 미리보기 → 미리본 내용 저장** 순서로 진행합니다.
 """)
+        st.info("단가, 원가 구성, 기준 판매가와 변동 이력은 Supabase에 저장됩니다. 조리법과 사진은 파일에 저장되므로 재배포 전에 별도로 보관하세요.")
+        st.caption("가맹점 화면으로 이동해도 관리자 권한은 유지됩니다. 공용 기기에서는 작업 후 로그아웃하세요.")
 
-elif menu == "해탄 메뉴 원가 및 마진표":
+elif menu in ("해탄 메뉴 원가 및 마진표", "기준 판매가 관리"):
     with st.container(key="pc-cost-heading"):
-        st.subheader("메뉴 원가 및 마진")
+        st.subheader("기준 판매가 관리" if menu == "기준 판매가 관리" else "메뉴 원가 및 마진")
     with closing(get_connection()) as conn:
         saved_date = conn.execute(
             "SELECT updated_on FROM app_update_dates WHERE section='menu_cost'"
@@ -649,7 +826,7 @@ elif menu == "해탄 메뉴 원가 및 마진표":
         dates = [date for date in (saved_date[0] if saved_date else None, price_update_date(conn)) if date]
     st.caption(f"업데이트 날짜 · {max(dates) if dates else '기록 없음'}")
     if is_admin:
-        st.markdown("전체 메뉴의 마진을 분석합니다. **판매가(원)를 더블클릭하여 수정한 뒤 반드시 아래의 [저장하기] 버튼을 누르세요.**")
+        st.markdown("**기준 판매가 수정**에서 적용 판매가를 변경하고 저장 버튼을 누르면 전체 매장 기준가에 반영됩니다.")
     else:
         st.caption("메뉴를 선택해 원가를 확인하고 우리 매장 판매가로 마진을 비교하세요.")
     
@@ -674,116 +851,99 @@ elif menu == "해탄 메뉴 원가 및 마진표":
             df_summary['sort_key'] = df_summary['카테고리'].map(category_order).fillna(99)
             df_summary = df_summary.sort_values(by=['sort_key', '메뉴명']).drop(columns=['sort_key'])
 
-            with st.container(key="panel-filter"):
-                term = st.text_input("메뉴명 검색", placeholder="메뉴명 검색", label_visibility="collapsed", key="cost-search").strip()
-                category = st.pills("분류", ["전체", *df_summary["카테고리"].unique()], default="전체",
-                                    key="cost-category", label_visibility="collapsed") or "전체"
-            filtered = df_summary[df_summary["메뉴명"].str.contains(term, regex=False, case=False)]
-            if category != "전체":
-                filtered = filtered[filtered["카테고리"] == category]
-            if filtered.empty:
-                st.info("검색 결과가 없습니다. 검색어나 분류를 변경하세요.")
+            if menu == "기준 판매가 관리":
+                selling_price_editor(df_summary, expanded=True)
+            else:
+                with st.container(key="panel-filter"):
+                    term = st.text_input("메뉴명 검색", placeholder="메뉴명 검색", label_visibility="collapsed", key="cost-search").strip()
+                    category = st.pills("분류", ["전체", *df_summary["카테고리"].unique()], default="전체",
+                                        key="cost-category", label_visibility="collapsed") or "전체"
+                filtered = df_summary[df_summary["메뉴명"].str.contains(term, regex=False, case=False)]
+                if category != "전체":
+                    filtered = filtered[filtered["카테고리"] == category]
+                if filtered.empty:
+                    st.info("검색 결과가 없습니다. 검색어나 분류를 변경하세요.")
 
-            def color_cost_rate(val):
-                if pd.isna(val):
-                    return ""
-                if val >= 35.0:
-                    return 'background-color: #ffe6e6; color: #cc0000; font-weight: bold;'
-                elif val <= 30.0:
-                    return 'background-color: #e6f2ff; color: #0066cc; font-weight: bold;'
-                return ''
+                def color_cost_rate(val):
+                    if pd.isna(val):
+                        return ""
+                    if val >= 35.0:
+                        return 'background-color: #ffe6e6; color: #cc0000; font-weight: bold;'
+                    elif val <= 30.0:
+                        return 'background-color: #e6f2ff; color: #0066cc; font-weight: bold;'
+                    return ''
                 
-            st.markdown("""
-                <style>
-                [class*="st-key-cost-mobile-"] {display:none}
-                @media (max-width: 767px) {
-                    [class*="st-key-cost-desktop-"] {display:none !important}
-                    [class*="st-key-cost-mobile-"] {display:flex !important}
-                    .mobile-cost-card {border:1px solid rgba(128,128,128,.3);border-radius:10px;margin:0 0 .5rem;padding:.7rem .8rem}
-                    .mobile-cost-card summary {cursor:pointer;min-height:44px;overflow-wrap:anywhere;font-size:1rem}
-                    .mobile-cost-card summary span {display:flex;justify-content:space-between;gap:.5rem;margin-top:.25rem;font-size:.92rem}
-                    .mobile-cost-card div {display:flex;justify-content:space-between;gap:.5rem;padding-top:.4rem}
-                }
-                </style>
-            """, unsafe_allow_html=True)
-            with st.container(key="cost-desktop-help"):
-                st.caption("표에서 메뉴를 선택하면 아래에 원가 상세와 판매가 비교가 열립니다.")
-            with st.container(key="cost-mobile-help"):
-                st.caption("메뉴 이름을 누르면 원가와 마진이 펼쳐집니다.")
-            if not filtered.empty:
-                with st.container(key="cost-mobile-simulator"):
-                    with st.expander("원가 상세 · 우리 매장 판매가 비교"):
-                        name = st.selectbox("메뉴 선택", filtered["메뉴명"].tolist(), key="mobile_cost_menu")
-                        show_menu_cost_detail(name, df_bom, price_dict, unit_prices, "mobile")
-            for group, visible in filtered.groupby("카테고리", sort=False):
-                st.markdown(
-                    f'<div class="pc-cost-category"><h4>{escape(group)}</h4>'
-                    f'<span>메뉴 {len(visible)}개</span></div>',
-                    unsafe_allow_html=True,
-                )
-                visible = visible.reset_index(drop=True)
-                with st.container(key=f"cost-mobile-list-{group}"):
-                    st.markdown(mobile_cost_list(visible), unsafe_allow_html=True)
-                styled_df = visible.drop(columns=["카테고리"]).style.format({
-                    "적용 판매가(원)": lambda value: f"{value:,}" if value > 0 else "미등록",
-                    "총 원가(원)": "{:,}",
-                    "예상 마진(원)": "{:,.0f}",
-                    "원가율(%)": "{:.1f}",
-                }, na_rep="—").map(color_cost_rate, subset=["원가율(%)"]).set_properties(
-                    subset=["메뉴명"], **{"font-weight": "bold"}
-                )
-                with st.container(key=f"cost-desktop-table-{group}"):
-                    selection = st.dataframe(
-                        styled_df, hide_index=True, width="stretch",
-                        on_select="rerun", selection_mode="single-row", key=f"cost_overview:{group}:{term}:{category}",
-                        height=43 + 42 * len(visible), row_height=42,
-                        column_config={
-                            "메뉴명": st.column_config.TextColumn("메뉴명", width=240),
-                            "적용 판매가(원)": st.column_config.Column("판매가 (원)", width=115),
-                            "총 원가(원)": st.column_config.Column("이론원가 (원)", width=115),
-                            "예상 마진(원)": st.column_config.Column("예상 마진 (원)", width=115),
-                            "원가율(%)": st.column_config.Column("원가율 (%)", width=95),
-                        },
+                st.markdown("""
+                    <style>
+                    [class*="st-key-cost-mobile-"] {display:none}
+                    @media (max-width: 767px) {
+                        [class*="st-key-cost-desktop-"] {display:none !important}
+                        [class*="st-key-cost-mobile-"] {display:flex !important}
+                        .mobile-cost-card {border:1px solid rgba(128,128,128,.3);border-radius:10px;margin:0 0 .5rem;padding:.7rem .8rem}
+                        .mobile-cost-card summary {cursor:pointer;min-height:44px;overflow-wrap:anywhere;font-size:1rem}
+                        .mobile-cost-card summary span {display:flex;justify-content:space-between;gap:.5rem;margin-top:.25rem;font-size:.92rem}
+                        .mobile-cost-card div {display:flex;justify-content:space-between;gap:.5rem;padding-top:.4rem}
+                    }
+                    </style>
+                """, unsafe_allow_html=True)
+                with st.container(key="cost-desktop-help"):
+                    st.caption("표에서 메뉴를 선택하면 아래에 원가 상세와 판매가 비교가 열립니다.")
+                with st.container(key="cost-mobile-help"):
+                    st.caption("메뉴 이름을 누르면 원가와 마진이 펼쳐집니다.")
+                if not filtered.empty:
+                    with st.container(key="cost-mobile-simulator"):
+                        with st.expander("원가 상세 · 우리 매장 판매가 비교"):
+                            name = st.selectbox("메뉴 선택", filtered["메뉴명"].tolist(), key="mobile_cost_menu")
+                            show_menu_cost_detail(name, df_bom, price_dict, unit_prices, "mobile")
+                for group, visible in filtered.groupby("카테고리", sort=False):
+                    st.markdown(
+                        f'<div class="pc-cost-category"><h4>{escape(group)}</h4>'
+                        f'<span>메뉴 {len(visible)}개</span></div>',
+                        unsafe_allow_html=True,
                     )
-                    if selection.selection.rows:
-                        row_index = selection.selection.rows[0]
-                        if row_index < len(visible):
-                            show_menu_cost_detail(visible.iloc[row_index]["메뉴명"], df_bom, price_dict, unit_prices)
+                    visible = visible.reset_index(drop=True)
+                    with st.container(key=f"cost-mobile-list-{group}"):
+                        st.markdown(mobile_cost_list(visible), unsafe_allow_html=True)
+                    styled_df = visible.drop(columns=["카테고리"]).style.format({
+                        "적용 판매가(원)": lambda value: f"{value:,}" if value > 0 else "미등록",
+                        "총 원가(원)": "{:,}",
+                        "예상 마진(원)": "{:,.0f}",
+                        "원가율(%)": "{:.1f}",
+                    }, na_rep="—").map(color_cost_rate, subset=["원가율(%)"]).set_properties(
+                        subset=["메뉴명"], **{"font-weight": "bold"}
+                    )
+                    with st.container(key=f"cost-desktop-table-{group}"):
+                        selection = st.dataframe(
+                            styled_df, hide_index=True, width="stretch",
+                            on_select="rerun", selection_mode="single-row", key=f"cost_overview:{group}:{term}:{category}",
+                            height=43 + 42 * len(visible), row_height=42,
+                            column_config={
+                                "메뉴명": st.column_config.TextColumn("메뉴명", width=240),
+                                "적용 판매가(원)": st.column_config.Column("판매가 (원)", width=115),
+                                "총 원가(원)": st.column_config.Column("이론원가 (원)", width=115),
+                                "예상 마진(원)": st.column_config.Column("예상 마진 (원)", width=115),
+                                "원가율(%)": st.column_config.Column("원가율 (%)", width=95),
+                            },
+                        )
+                        if selection.selection.rows:
+                            row_index = selection.selection.rows[0]
+                            if row_index < len(visible):
+                                show_menu_cost_detail(visible.iloc[row_index]["메뉴명"], df_bom, price_dict, unit_prices)
 
-            if is_admin:
-                with st.expander("기준 판매가 수정"):
-                    edited_df = st.data_editor(
-                        df_summary,
-                        column_config={
-                            "카테고리": st.column_config.TextColumn("분류", disabled=True),
-                            "메뉴명": st.column_config.TextColumn("메뉴명", disabled=True),
-                            "적용 판매가(원)": st.column_config.NumberColumn("적용 판매가(원)", disabled=not is_admin, format="%d"),
-                            "총 원가(원)": st.column_config.TextColumn("총 원가(원)", disabled=True),
-                            "예상 마진(원)": st.column_config.TextColumn("예상 마진(원)", disabled=True),
-                            "원가율(%)": st.column_config.TextColumn("원가율(%)", disabled=True)
-                        },
-                        width="stretch", hide_index=True
-                    )
-                    if st.button("💾 수정한 판매가 DB에 저장하기 (클릭 필수)"):
-                        conn = get_connection()
-                        cursor = conn.cursor()
-                        for _, row in edited_df.iterrows():
-                            cursor.execute("INSERT INTO menu_prices (menu_name, sell_price) VALUES (?, ?) ON CONFLICT (menu_name) DO UPDATE SET sell_price = EXCLUDED.sell_price", (row['메뉴명'], row['적용 판매가(원)']))
-                        mark_cost_update(cursor)
-                        conn.commit()
-                        conn.close()
-                        st.cache_data.clear() # 💡 데이터 변경 시 캐시 삭제
-                        st.success("판매가가 성공적으로 변경 및 재계산되었습니다.")
-                        st.rerun()
+                if is_admin:
+                    selling_price_editor(df_summary)
         else:
             st.info("현재 등록된 판매 메뉴가 없습니다.")
 
-    show_oyster_costs(expanded=True)
+    if menu != "기준 판매가 관리":
+        show_oyster_costs(expanded=True)
 
 # --- 기능 2: 메뉴별 원가/마진 분석 ---
-elif menu == "조리 매뉴얼":
+elif menu in ("조리 매뉴얼", "조리 매뉴얼 관리"):
     from recipe_view import show_recipes
 
+    if in_admin:
+        st.caption("메뉴를 선택한 뒤 ‘레시피 수정’을 열어 편집하세요. 사진과 설명은 재배포 전 별도로 보관하세요.")
     show_recipes(st, get_connection, is_admin)
 
 elif menu == "원가용 레시피 관리":
@@ -791,7 +951,7 @@ elif menu == "원가용 레시피 관리":
     st.caption("판매 메뉴와 프랩의 원가 구성을 관리합니다.")
     
     if not is_admin:
-        st.info("⚠️ 레시피 파일 업로드 및 데이터 덮어쓰기는 **관리자만 가능**합니다. (좌측 메뉴에서 비밀번호 입력)")
+        st.info("⚠️ 레시피 파일 업로드 및 데이터 덮어쓰기는 **관리자만 가능**합니다.")
     
     st.markdown("💡 판매용 메뉴의 '프랩완성중량(판매가)' 칸에 **판매가격(예: 26000)**을 적으면 초기 가격으로 셋팅됩니다.")
     
