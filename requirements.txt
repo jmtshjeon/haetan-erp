@@ -2,3 +2,4 @@ streamlit>=1.67
 pandas
 openpyxl
 reportlab
+psycopg[binary]
