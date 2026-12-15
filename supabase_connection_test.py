@@ -25,5 +25,5 @@ if st.button("Supabase 연결 확인", type="primary"):
                 recipe_count = cursor.fetchone()[0]
         st.success("Supabase 연결 성공")
         st.write(f"식재료: {ingredient_count}건 / 레시피 구성: {recipe_count}건")
-    except Exception:
-        st.error("연결에 실패했습니다. 비밀번호·연결 설정 또는 데이터 테이블을 확인해야 합니다.")
+  except Exception as error:
+    st.error(f"연결 실패: {type(error).__name__}")
