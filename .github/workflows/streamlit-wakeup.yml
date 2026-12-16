@@ -1,4 +1,87 @@
-haetan-erp/
-└── .github/
-    └── workflows/
-        └── streamlit-wakeup.yml
+name: Streamlit Wake Up
+
+on:
+  schedule:
+    # UTC -> KST 00:15, 06:15, 12:15, 18:15
+    - cron: '15 3,9,15,21 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: haetan-streamlit-wakeup
+  cancel-in-progress: false
+
+jobs:
+  wakeup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install Playwright and Chromium
+        timeout-minutes: 4
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.62.1
+          ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Check Haetan login page
+        timeout-minutes: 6
+        run: |
+          node <<'NODE'
+          const { chromium } = require('playwright');
+          const url = 'https://haetan-cost-new.streamlit.app/';
+          const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+          const wake = /^(?:yes,?\s*get this app back up|wake (?:this |the )?app(?: up)?|wake up(?: this app)?)[!.\s]*$/i;
+
+          async function check() {
+            const browser = await chromium.launch({ headless: true, timeout: 15000 });
+            let clicked = false;
+            try {
+              const page = await browser.newPage();
+              const end = Date.now() + 90000;
+              const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+              if (!response || !response.ok()) throw Error('HTTP ' + response?.status());
+              while (Date.now() < end) {
+                for (const frame of page.frames()) {
+                  if (!/^https:\/\/(?:[\w-]+\.)*streamlit\.app\//i.test(frame.url())) continue;
+                  const title = frame.getByText('해탄 조리·원가관리', { exact: true }).first();
+                  const password = frame.locator('input[type="password"]').first();
+                  const login = frame.getByRole('button', { name: '로그인', exact: true }).first();
+                  if (await title.isVisible() && await password.isVisible() && await login.isVisible()) {
+                    console.log(clicked ? 'App recovered. Login page ready.' : 'Login page ready.');
+                    return;
+                  }
+                  if (await frame.locator('[data-testid="stException"]').first().isVisible())
+                    throw Error('Streamlit application error');
+                  const button = frame.getByRole('button', { name: wake }).first();
+                  if (!clicked && await button.isVisible()) {
+                    console.log('Sleeping app detected. Clicking wake button.');
+                    await button.click({ timeout: 5000 });
+                    clicked = true;
+                  }
+                }
+                await sleep(1500);
+              }
+              throw Error(clicked ? 'Wake-up failed: login page did not recover' : 'Login page timed out');
+            } finally {
+              await browser.close();
+            }
+          }
+
+          (async () => {
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              console.log('Attempt ' + attempt + '/3');
+              try {
+                await check();
+                return;
+              } catch (error) {
+                console.error(error.message.split('\n')[0]);
+                if (attempt === 3) {
+                  console.error('::error::Haetan login page unavailable after 3 attempts');
+                  process.exitCode = 1;
+                } else {
+                  await sleep(5000);
+                }
+              }
+            }
+          })();
+          NODE
