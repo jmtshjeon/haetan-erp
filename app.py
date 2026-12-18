@@ -1,4 +1,5 @@
 import streamlit as st
+import hq_requests as hq
 import pandas as pd
 import psycopg
 import numpy as np
@@ -234,7 +235,7 @@ TASKS = (
     ("기준 판매가 관리", "메뉴별 기준가 수정", "sell"),
     ("관리자 이용안내", "업무 순서와 저장 안내", "help_outline"),
 )
-admin_menus = [ADMIN_HOME, *(name for name, _, _ in TASKS)]
+admin_menus = [ADMIN_HOME, hq.MENU, *(name for name, _, _ in TASKS)]
 
 
 def enter_admin(target=ADMIN_HOME):
@@ -863,6 +864,7 @@ def admin_dashboard():
         for col, (name, note, icon) in zip(st.columns(len(TASKS)), TASKS):
             col.button(f"**{name}**  \n{note}", key="task:" + name, icon=f":material/{icon}:",
                        width="stretch", on_click=enter_admin, args=(name,))
+    hq.summary(get_connection, current_role, enter_admin)
     with st.container(key="panel-history-admin"):
         st.markdown("#### 최근 단가 변경 이력")
         if not history:
@@ -879,6 +881,9 @@ def admin_dashboard():
 
 if menu == "홈":
     show_home()
+    hq.feedback(get_connection, current_role)
+elif in_admin and menu == hq.MENU:
+    hq.manage(get_connection, current_role)
 elif in_admin and menu == ADMIN_HOME:
     admin_dashboard()
 elif in_admin and menu == "관리자 이용안내":
