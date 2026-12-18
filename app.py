@@ -743,7 +743,7 @@ def menu_summary(df_bom, price_dict, unit_prices):
 
 
 def show_home():
-    st.subheader("조리·원가 현황")
+    st.subheader("메뉴·원가 현황")
     unit_prices, bom, missing = calculate_unit_prices()
     with closing(get_connection()) as conn:
         prices = dict(conn.execute("SELECT menu_name, sell_price FROM menu_prices").fetchall())
