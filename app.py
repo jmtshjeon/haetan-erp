@@ -542,7 +542,7 @@ if in_admin:
         menu = ADMIN_HOME
 else:
     menu = st.session_state.get("franchise_menu", "홈")
-    if menu not in franchise_menus:
+    if menu not in franchise_menus and menu != hq.BOARD:
         menu = "홈"
 
 
@@ -882,6 +882,8 @@ def admin_dashboard():
 if menu == "홈":
     show_home()
     hq.feedback(get_connection, current_role)
+elif not in_admin and menu == hq.BOARD:
+    hq.board(get_connection, current_role)
 elif in_admin and menu == hq.MENU:
     hq.manage(get_connection, current_role)
 elif in_admin and menu == ADMIN_HOME:

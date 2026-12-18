@@ -3,3 +3,4 @@ pandas
 openpyxl
 reportlab
 psycopg[binary]
+argon2-cffi==25.1.0
